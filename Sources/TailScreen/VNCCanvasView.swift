@@ -141,7 +141,25 @@ public final class VNCCanvasView: NSView {
            event.charactersIgnoringModifiers?.lowercased() == "f" {
             return super.performKeyEquivalent(with: event)
         }
-        return forwardKeyEvent(event)
+        // AppKit does not deliver a keyUp for a keyDown consumed as a key
+        // equivalent (Cmd+V etc.), so synthesize the matching up here or the
+        // key stays down on the remote and auto-repeats forever ("vgvgvg…").
+        // If a real keyUp does arrive later, the mapper has nothing pressed
+        // for that keyCode and it is a harmless no-op.
+        let handled = forwardKeyEvent(event)
+        if handled && event.type == .keyDown {
+            let upActions = keyMapper.handleKeyEvent(
+                keyCode: event.keyCode,
+                characters: event.characters,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags,
+                down: false
+            )
+            for action in upActions {
+                onKeyEvent?(action.keySym, action.down)
+            }
+        }
+        return handled
     }
 
     public override func keyDown(with event: NSEvent) {

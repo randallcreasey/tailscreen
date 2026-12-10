@@ -93,6 +93,15 @@ public final class KeyMapper {
             if let sym = pressedKeySymsByKeyCode.removeValue(forKey: keyCode) {
                 actions.append(KeyAction(keySym: sym, down: false))
             }
+            // While Cmd is still held after a Hybrid Cmd->Ctrl key, keep Ctrl
+            // active instead of bouncing back to Super (a Super tap can trigger
+            // launcher bindings). flagsChanged on Cmd release, or the next
+            // keyDown's own mapping, settles the modifiers.
+            if modifierFlags.contains(.command),
+               activeModifiers.contains(X11KeySym.controlL),
+               !activeModifiers.contains(X11KeySym.superL) {
+                return actions
+            }
             let restored = desiredModifiers(from: modifierFlags, forceCommandAsCtrl: false)
             actions.append(contentsOf: transitionModifiers(to: restored))
             return actions
@@ -122,8 +131,13 @@ public final class KeyMapper {
             modifierFlags: modifierFlags,
             commandMappedToRemote: cmdHeld
         ) {
-            pressedKeySymsByKeyCode[keyCode] = sym
-            actions.append(KeyAction(keySym: sym, down: true))
+            // Suppress macOS key-repeat downs for a key already down remotely:
+            // the remote compositor does its own auto-repeat, and a duplicate
+            // down with only one matching up is how keys get stuck repeating.
+            if pressedKeySymsByKeyCode[keyCode] == nil {
+                pressedKeySymsByKeyCode[keyCode] = sym
+                actions.append(KeyAction(keySym: sym, down: true))
+            }
         }
         return actions
     }
@@ -175,8 +189,12 @@ public final class KeyMapper {
         }
 
         let value = scalar.value
-        // Handle Shift+Letter cleanly when Command/Ctrl is held (charactersIgnoringModifiers stays lowercase or uppercase depending on Shift)
-        if useUnmodified && value >= 0x41 && value <= 0x5A && !modifierFlags.contains(.shift) {
+        // With Ctrl/Cmd/Option held, always send the lowercase letter keysym
+        // and let the explicit Shift modifier carry the shift. Sending the
+        // uppercase keysym makes wayvnc's virtual keyboard consume Shift to
+        // select the uppercase level, so e.g. Ctrl+Shift+C arrives as Ctrl+c
+        // and terminal copy/paste bindings never fire.
+        if useUnmodified && value >= 0x41 && value <= 0x5A {
             return value + 0x20
         }
         if value >= 0x20 && value <= 0x7E {

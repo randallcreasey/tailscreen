@@ -23,7 +23,7 @@ Apple's built-in Screen Sharing works fine Mac-to-Mac, but against wayvnc it fal
 ## Build & install
 
 ```sh
-git clone https://github.com/<you>/tailscreen.git
+git clone https://github.com/randallcreasey/tailscreen.git
 cd tailscreen
 ./build_app.sh
 ```
