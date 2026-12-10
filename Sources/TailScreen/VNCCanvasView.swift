@@ -141,6 +141,15 @@ public final class VNCCanvasView: NSView {
            event.charactersIgnoringModifiers?.lowercased() == "f" {
             return super.performKeyEquivalent(with: event)
         }
+        // Cmd+H (Hide) and Cmd+Option+H (Hide Others) stay local, standard
+        // macOS app shortcuts, even mid-session. Cmd+Shift+H still forwards.
+        if event.type == .keyDown,
+           event.modifierFlags.contains(.command),
+           !event.modifierFlags.contains(.control),
+           !event.modifierFlags.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "h" {
+            return super.performKeyEquivalent(with: event)
+        }
         // AppKit does not deliver a keyUp for a keyDown consumed as a key
         // equivalent (Cmd+V etc.), so synthesize the matching up here or the
         // key stays down on the remote and auto-repeats forever ("vgvgvg…").

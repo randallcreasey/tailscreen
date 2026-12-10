@@ -81,8 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Deliberately avoids binding Cmd+W, Cmd+Q, Cmd+H, Cmd+M so VNC sessions
-    /// receive those Command shortcuts. The Edit menu below is safe: the VNC
+    /// Deliberately avoids binding Cmd+W, Cmd+Q, Cmd+M so VNC sessions
+    /// receive those Command shortcuts. Cmd+H is the exception: Hide is a
+    /// standard local app shortcut Randall uses constantly, so the canvas
+    /// lets Cmd+H / Cmd+Option+H through to this menu (see
+    /// VNCCanvasView.performKeyEquivalent). The Edit menu below is safe: the VNC
     /// canvas consumes key equivalents in performKeyEquivalent while it is
     /// first responder, so Cmd+C/V/X/A only reach the menu in text fields
     /// (search, host settings, and the password prompt, where paste must work).
@@ -94,6 +97,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Show Tailscale Devices", action: #selector(showBrowserWindowAction(_:)), keyEquivalent: "")
         appMenu.addItem(withTitle: "Refresh Tailscale Devices", action: #selector(refreshPeersAction(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide TailScreen", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthersItem = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         let quitItem = NSMenuItem(title: "Quit TailScreen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quitItem.keyEquivalentModifierMask = [.command, .option]
