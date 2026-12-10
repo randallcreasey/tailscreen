@@ -228,17 +228,21 @@ public final class RFBClient: @unchecked Sendable {
 
         let types = Array(try readExact(fd: fd, count: Int(countByte)))
 
-        // Prefer 1 (None), then 30 (Apple DH), then 129/5 (RSA-AES, wayvnc),
-        // then 2 (VNC Auth)
+        // Prefer 1 (None), then 129/5 (RSA-AES, wayvnc), then 30 (Apple DH),
+        // then 2 (VNC Auth). RSA-AES first: neatvnc's Apple-DH handler
+        // intermittently crashes the server (mpz_powm_sec divide-by-zero
+        // during DH parameter generation, ~1/3 of attempts on wayvnc
+        // 0.10.2/neatvnc 1.0.3), which forced manual Reconnect clicks.
+        // RSA-AES also encrypts the session; Apple DH is plaintext after auth.
         let chosen: UInt8
         if types.contains(1) {
             chosen = 1
-        } else if types.contains(30) {
-            chosen = 30
         } else if types.contains(129) {
             chosen = 129
         } else if types.contains(5) {
             chosen = 5
+        } else if types.contains(30) {
+            chosen = 30
         } else if types.contains(2) {
             chosen = 2
         } else {

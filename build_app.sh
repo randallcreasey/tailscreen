@@ -24,8 +24,9 @@ rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
 swift -e '
 import AppKit
-// TailScreen icon: black rounded square, white dot-grid forming a monitor
-// outline with a green status dot at center and a stand dot below.
+// TailScreen icon v2: dark gray rounded square (Tailscale gray feel, not
+// pure black), fewer dots with more border breathing room, white/gray dot
+// mix forming a monitor outline, green status dot at center, stand dot.
 // Original motif in the spirit of Tailscale dot-grid design language.
 func drawIcon(size: Int, path: String) {
     let s = CGFloat(size)
@@ -34,37 +35,38 @@ func drawIcon(size: Int, path: String) {
     let inset = s * 0.0625
     let rect = NSRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
     let shape = NSBezierPath(roundedRect: rect, xRadius: s * 0.195, yRadius: s * 0.195)
-    NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.043, alpha: 1.0).setFill()
+    NSColor(calibratedRed: 0.165, green: 0.165, blue: 0.175, alpha: 1.0).setFill()
     shape.fill()
-    NSColor(calibratedRed: 0.20, green: 0.20, blue: 0.22, alpha: 1.0).setStroke()
+    NSColor(calibratedRed: 0.32, green: 0.32, blue: 0.34, alpha: 1.0).setStroke()
     shape.lineWidth = max(1, s * 0.006)
     shape.stroke()
 
     let white = NSColor(calibratedRed: 0.96, green: 0.96, blue: 0.97, alpha: 1.0)
+    let gray = NSColor(calibratedRed: 0.55, green: 0.55, blue: 0.57, alpha: 1.0)
     let green = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
-    let stepX = s * 0.155
-    let stepY = s * 0.138
-    let r = s * 0.052
+    let stepX = s * 0.16
+    let stepY = s * 0.15
+    let r = s * 0.045
     let cx = s * 0.50
-    let topY = s * 0.765  // AppKit origin is bottom-left; row 0 is the top
+    let topY = s * 0.72  // AppKit origin is bottom-left; row 0 is the top
     func dot(_ x: CGFloat, _ y: CGFloat, _ color: NSColor) {
         color.setFill()
         NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: r * 2, height: r * 2)).fill()
     }
-    // Monitor outline: 5x4 dot grid, hollow interior, green center dot
-    for row in 0..<4 {
-        for col in 0..<5 {
-            let x = cx + CGFloat(col - 2) * stepX
+    // Monitor outline: 4x3 dot grid, white/gray checkerboard mix,
+    // hollow interior with green center dot
+    for row in 0..<3 {
+        for col in 0..<4 {
+            let x = cx + (CGFloat(col) - 1.5) * stepX
             let y = topY - CGFloat(row) * stepY
-            if row == 0 || row == 3 || col == 0 || col == 4 {
-                dot(x, y, white)
-            } else if col == 2 && row == 2 {
-                dot(x, y, green)
+            if row == 0 || row == 2 || col == 0 || col == 3 {
+                dot(x, y, (row + col) % 2 == 0 ? white : gray)
             }
         }
     }
+    dot(cx, topY - stepY, green)
     // Stand dot
-    dot(cx, topY - 4 * stepY, white)
+    dot(cx, topY - 3 * stepY, gray)
     img.unlockFocus()
 
     if let tiff = img.tiffRepresentation,
