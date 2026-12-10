@@ -1,10 +1,16 @@
 import AppKit
 
-// Tailscale-app-inspired dark theme: near-black panels, rounded cards with
-// hairline borders, green status dots, blue selection, pill buttons.
+// Tailscale-app-inspired dark theme: dark gray sidebar with a subtle gray
+// selection (never bright blue — that's only for the selected device card),
+// blue line icons in the sidebar, rounded cards with hairline borders,
+// green status dots, pill buttons.
 enum TSTheme {
     static let background = NSColor(calibratedRed: 0.086, green: 0.086, blue: 0.094, alpha: 1) // #161618
-    static let sidebar = NSColor(calibratedRed: 0.102, green: 0.102, blue: 0.110, alpha: 1)    // #1a1a1c
+    static let sidebar = NSColor(calibratedRed: 0.137, green: 0.137, blue: 0.145, alpha: 1)    // #232325
+    static let sidebarSelection = NSColor(calibratedRed: 0.227, green: 0.227, blue: 0.235, alpha: 1) // #3a3a3c
+    static let sidebarIcon = NSColor(calibratedRed: 0.216, green: 0.494, blue: 0.871, alpha: 1)      // #387ede
+    static let sidebarText = NSColor(calibratedWhite: 0.98, alpha: 1)
+    static let sidebarSecondaryText = NSColor(calibratedWhite: 0.80, alpha: 1)
     static let panel = NSColor(calibratedRed: 0.125, green: 0.125, blue: 0.133, alpha: 1)      // #202022
     static let card = NSColor(calibratedRed: 0.149, green: 0.149, blue: 0.157, alpha: 1)       // #262628
     static let cardHover = NSColor(calibratedRed: 0.173, green: 0.173, blue: 0.180, alpha: 1)

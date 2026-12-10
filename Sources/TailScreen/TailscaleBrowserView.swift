@@ -164,9 +164,10 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
             }
         }
         var symbol: String {
+            // Blue line icons, like the Tailscale sidebar (Devices / Exit Nodes).
             switch self {
-            case .devices: return "display.2"
-            case .online: return "circle.fill"
+            case .devices: return "laptopcomputer.and.iphone"
+            case .online: return "antenna.radiowaves.left.and.right"
             case .vncReady: return "bolt.horizontal.circle"
             }
         }
@@ -213,32 +214,60 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         titleStack.orientation = .vertical
         titleStack.alignment = .leading
         titleStack.spacing = 1
+        titleStack.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
 
-        navButtons = NavFilter.allCases.map { filter in
-            let button = NSButton(title: "  " + filter.title, target: self, action: #selector(navClicked(_:)))
-            button.tag = filter.rawValue
-            button.image = NSImage(systemSymbolName: filter.symbol, accessibilityDescription: nil)
+        // Sidebar rows match the Tailscale app: blue line icon, white/gray
+        // text, subtle dark-gray rounded selection — no bright blue fill.
+        func sidebarIcon(_ symbol: String) -> NSImage? {
+            // Hierarchical blue keeps the line-icon look (a flat palette
+            // color fills the symbol solid). Pad horizontally so the icon
+            // sits inset from the selection rect's edge, like Tailscale's.
+            let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(hierarchicalColor: TSTheme.sidebarIcon))
+            guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) else { return nil }
+            let padded = NSImage(size: NSSize(width: image.size.width + 16, height: image.size.height))
+            padded.lockFocus()
+            image.draw(at: NSPoint(x: 8, y: 0), from: .zero, operation: .sourceOver, fraction: 1)
+            padded.unlockFocus()
+            padded.isTemplate = false
+            return padded
+        }
+        func styleSidebarRow(_ button: NSButton, title: String) {
+            button.attributedTitle = NSAttributedString(
+                string: "  " + title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 14, weight: .regular),
+                    .foregroundColor: TSTheme.sidebarSecondaryText
+                ]
+            )
             button.imagePosition = .imageLeading
             button.alignment = .left
             button.isBordered = false
-            button.font = .systemFont(ofSize: 13, weight: .medium)
             button.wantsLayer = true
-            button.layer?.cornerRadius = 7
-            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            button.layer?.cornerRadius = 8
+        }
+
+        navButtons = NavFilter.allCases.map { filter in
+            let button = NSButton(title: filter.title, target: self, action: #selector(navClicked(_:)))
+            button.tag = filter.rawValue
+            button.image = sidebarIcon(filter.symbol)
+            styleSidebarRow(button, title: filter.title)
+            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
             return button
         }
 
-        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        addButton.imagePosition = .imageLeading
+        addButton.image = sidebarIcon("plus")
         addButton.target = self
         addButton.action = #selector(addHost)
-        TSTheme.stylePillButton(addButton)
+        styleSidebarRow(addButton, title: "Add Host")
+        addButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
-        refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        refreshButton.imagePosition = .imageLeading
+        refreshButton.image = sidebarIcon("arrow.clockwise")
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
-        TSTheme.stylePillButton(refreshButton)
+        styleSidebarRow(refreshButton, title: "Refresh")
+        refreshButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -252,12 +281,13 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         let sidebarStack = NSStackView(views: sidebarViews)
         sidebarStack.orientation = .vertical
         sidebarStack.alignment = .leading
-        sidebarStack.spacing = 6
-        sidebarStack.edgeInsets = NSEdgeInsets(top: 44, left: 14, bottom: 16, right: 14)
+        sidebarStack.spacing = 4
+        sidebarStack.edgeInsets = NSEdgeInsets(top: 46, left: 12, bottom: 14, right: 12)
+        sidebarStack.setCustomSpacing(20, after: titleStack)
         sidebarStack.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(sidebarStack)
         for button in navButtons + [addButton, refreshButton] {
-            button.widthAnchor.constraint(equalTo: sidebarStack.widthAnchor, constant: -28).isActive = true
+            button.widthAnchor.constraint(equalTo: sidebarStack.widthAnchor, constant: -24).isActive = true
         }
         NSLayoutConstraint.activate([
             sidebarStack.topAnchor.constraint(equalTo: sidebar.topAnchor),
@@ -357,7 +387,7 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
             sidebar.topAnchor.constraint(equalTo: root.topAnchor),
             sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 208),
+            sidebar.widthAnchor.constraint(equalToConstant: 216),
 
             mainPane.topAnchor.constraint(equalTo: root.topAnchor),
             mainPane.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
@@ -401,9 +431,22 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
 
     private func updateNavSelection() {
         for button in navButtons {
-            let selected = button.tag == navFilter.rawValue
-            button.layer?.backgroundColor = selected ? TSTheme.accent.cgColor : NSColor.clear.cgColor
-            button.contentTintColor = selected ? .white : TSTheme.secondaryText
+            guard let filter = NavFilter(rawValue: button.tag) else { continue }
+            let selected = filter == navFilter
+            // Tailscale sidebar: subtle dark-gray rounded rect when selected,
+            // white text; unselected rows are plain with light-gray text.
+            // The blue line icon stays blue either way (palette-tinted image,
+            // so don't set contentTintColor — it would tint text and icon).
+            button.layer?.backgroundColor = selected
+                ? TSTheme.sidebarSelection.cgColor
+                : NSColor.clear.cgColor
+            button.attributedTitle = NSAttributedString(
+                string: "  " + filter.title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 14, weight: selected ? .medium : .regular),
+                    .foregroundColor: selected ? TSTheme.sidebarText : TSTheme.sidebarSecondaryText
+                ]
+            )
         }
         headerLabel.stringValue = navFilter.title
     }
