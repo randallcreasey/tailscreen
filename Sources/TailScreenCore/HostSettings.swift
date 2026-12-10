@@ -75,7 +75,20 @@ public final class HostSettingsStore: @unchecked Sendable {
     private let profilesKey = "TailScreen.HostProfiles.v1"
     private let lock = NSLock()
 
-    private init() {}
+    private init() {
+        migrateLegacyProfilesIfNeeded()
+    }
+
+    /// The bundle ID changed from com.randallcreasey.TailScreen to
+    /// com.tailscreen.TailScreen, which orphaned saved host profiles
+    /// (including the autoClipboard toggle) in the old defaults domain.
+    /// Import them once when the current domain has none.
+    private func migrateLegacyProfilesIfNeeded() {
+        guard defaults.data(forKey: profilesKey) == nil,
+              let legacy = UserDefaults(suiteName: "com.randallcreasey.TailScreen"),
+              let data = legacy.data(forKey: profilesKey) else { return }
+        defaults.set(data, forKey: profilesKey)
+    }
 
     public func allProfiles() -> [String: HostProfile] {
         lock.lock()

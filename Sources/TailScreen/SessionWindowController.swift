@@ -28,6 +28,9 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
     private var lastPasteboardCount: Int = NSPasteboard.general.changeCount
     private var lastSentClipboardText: String?
     private var usedStoredCredentials = false
+    private var storedCredentialRejected = false
+    private var reconnectAttempts = 0
+    private var pendingReconnect: DispatchWorkItem?
     private let credLock = NSLock()
     private var isClosed = false
 
@@ -80,7 +83,10 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
                 self.viewModel.profile.autoClipboard = enabled
                 HostSettingsStore.shared.save(self.viewModel.profile)
                 if enabled {
+                    self.viewModel.clipboardNote = "Clipboard on"
                     self.pushLocalClipboard(force: true)
+                } else {
+                    self.viewModel.clipboardNote = "Clipboard off"
                 }
                 self.refocusCanvas()
             },
@@ -170,6 +176,9 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
     }
 
     public func reconnect() {
+        pendingReconnect?.cancel()
+        pendingReconnect = nil
+        reconnectAttempts = 0
         rfbClient?.disconnect()
         rfbClient = nil
         usedStoredCredentials = false
@@ -197,7 +206,7 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         credLock.lock()
         let alreadyTriedStored = usedStoredCredentials
         credLock.unlock()
-        if !alreadyTriedStored, let savedPass = KeychainStore.loadPassword(account: account) {
+        if !alreadyTriedStored, !storedCredentialRejected, let savedPass = KeychainStore.loadPassword(account: account) {
             let savedUser = profile.username.isEmpty ? NSUserName() : profile.username
             if !needsUsername || !savedUser.isEmpty {
                 credLock.lock()
@@ -338,8 +347,12 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         window?.title = "\(viewModel.profile.displayName) (\(desktopName)) — TailScreen"
         updateCanvasSize(width: width, height: height)
         refocusCanvas()
+        reconnectAttempts = 0
+        storedCredentialRejected = false
         if viewModel.profile.autoClipboard {
             pushLocalClipboard(force: true)
+        } else {
+            viewModel.clipboardNote = "Clipboard off"
         }
         updateSystemKeyCapture()
     }
@@ -371,18 +384,36 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         viewModel.isConnected = false
         canvasView.releaseAllKeys()
         updateSystemKeyCapture()
-        if let error {
+        guard let error else {
             viewModel.statusText = "Disconnected"
-            viewModel.errorBanner = error.localizedDescription
-            // If auth failed using Keychain, allow re-prompt on next Reconnect
-            if case RFBError.authenticationFailed = error {
-                usedStoredCredentials = true
-                let account = "\(viewModel.profile.id):\(viewModel.profile.port)"
-                KeychainStore.deletePassword(account: account)
-            }
-        } else {
-            viewModel.statusText = "Disconnected"
+            return
         }
+        viewModel.statusText = "Disconnected"
+        viewModel.errorBanner = error.localizedDescription
+        if case RFBError.authenticationFailed = error {
+            // Do NOT delete the saved password: auth can fail because the
+            // server crashed mid-handshake (wayvnc/neatvnc RA2), not because
+            // the password is wrong. Skip the stored credential on the next
+            // attempt so the user is prompted; a successful manual entry
+            // overwrites the Keychain item in place.
+            storedCredentialRejected = true
+            return
+        }
+        // Transient failures (server restart, network drop): retry with
+        // backoff instead of making the user hammer Reconnect.
+        guard !isClosed, reconnectAttempts < 5 else { return }
+        reconnectAttempts += 1
+        let delay = min(16.0, pow(2.0, Double(reconnectAttempts)))
+        viewModel.statusText = "Reconnecting in \(Int(delay))s… (attempt \(reconnectAttempts)/5)"
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isClosed, !self.viewModel.isConnected else { return }
+            self.rfbClient?.disconnect()
+            self.rfbClient = nil
+            self.usedStoredCredentials = false
+            self.connectClient()
+        }
+        pendingReconnect = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: - Window Sizing & Focus
@@ -428,6 +459,8 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         isClosed = true
         clipboardTimer?.invalidate()
         clipboardTimer = nil
+        pendingReconnect?.cancel()
+        pendingReconnect = nil
         canvasView.releaseAllKeys()
         SystemKeyInterceptor.shared.onInterceptedEvent = nil
         rfbClient?.disconnect()
