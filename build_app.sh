@@ -24,48 +24,47 @@ rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
 swift -e '
 import AppKit
+// TailScreen icon: black rounded square, white dot-grid forming a monitor
+// outline with a green status dot at center and a stand dot below.
+// Original motif in the spirit of Tailscale dot-grid design language.
 func drawIcon(size: Int, path: String) {
     let s = CGFloat(size)
     let img = NSImage(size: NSSize(width: s, height: s))
     img.lockFocus()
-    let rect = NSRect(x: s*0.06, y: s*0.06, width: s*0.88, height: s*0.88)
-    let pathShape = NSBezierPath(roundedRect: rect, xRadius: s*0.2, yRadius: s*0.2)
-    let grad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.11, green: 0.36, blue: 0.88, alpha: 1.0),
-        NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.42, alpha: 1.0)
-    ])!
-    grad.draw(in: pathShape, angle: -65)
+    let inset = s * 0.0625
+    let rect = NSRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
+    let shape = NSBezierPath(roundedRect: rect, xRadius: s * 0.195, yRadius: s * 0.195)
+    NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.043, alpha: 1.0).setFill()
+    shape.fill()
+    NSColor(calibratedRed: 0.20, green: 0.20, blue: 0.22, alpha: 1.0).setStroke()
+    shape.lineWidth = max(1, s * 0.006)
+    shape.stroke()
 
-    // Display frame
-    let screenRect = NSRect(x: s*0.20, y: s*0.28, width: s*0.60, height: s*0.44)
-    let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: s*0.05, yRadius: s*0.05)
-    NSColor(calibratedWhite: 0.98, alpha: 0.95).setStroke()
-    screenPath.lineWidth = max(2, s*0.045)
-    screenPath.stroke()
-
-    // Tailscale-style 3x3 dots inside screen
-    let dotR = s * 0.036
+    let white = NSColor(calibratedRed: 0.96, green: 0.96, blue: 0.97, alpha: 1.0)
+    let green = NSColor(calibratedRed: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
+    let stepX = s * 0.155
+    let stepY = s * 0.138
+    let r = s * 0.052
     let cx = s * 0.50
-    let cy = s * 0.50
-    let step = s * 0.11
-    for row in -1...1 {
-        for col in -1...1 {
-            let active = (row == 0 || col == 0)
-            NSColor(calibratedWhite: 1.0, alpha: active ? 0.95 : 0.35).setFill()
-            let dx = cx + CGFloat(col) * step - dotR
-            let dy = cy + CGFloat(row) * step - dotR
-            NSBezierPath(ovalIn: NSRect(x: dx, y: dy, width: dotR*2, height: dotR*2)).fill()
+    let topY = s * 0.765  // AppKit origin is bottom-left; row 0 is the top
+    func dot(_ x: CGFloat, _ y: CGFloat, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: r * 2, height: r * 2)).fill()
+    }
+    // Monitor outline: 5x4 dot grid, hollow interior, green center dot
+    for row in 0..<4 {
+        for col in 0..<5 {
+            let x = cx + CGFloat(col - 2) * stepX
+            let y = topY - CGFloat(row) * stepY
+            if row == 0 || row == 3 || col == 0 || col == 4 {
+                dot(x, y, white)
+            } else if col == 2 && row == 2 {
+                dot(x, y, green)
+            }
         }
     }
-
-    // Stand
-    let stand = NSBezierPath()
-    stand.move(to: NSPoint(x: s*0.38, y: s*0.20))
-    stand.line(to: NSPoint(x: s*0.62, y: s*0.20))
-    stand.lineWidth = max(2, s*0.045)
-    stand.lineCapStyle = .round
-    NSColor(calibratedWhite: 0.95, alpha: 0.9).setStroke()
-    stand.stroke()
+    // Stand dot
+    dot(cx, topY - 4 * stepY, white)
     img.unlockFocus()
 
     if let tiff = img.tiffRepresentation,
