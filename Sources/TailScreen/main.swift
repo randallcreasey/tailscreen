@@ -43,16 +43,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openSession(profile: profile)
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 160, y: 160, width: 780, height: 520),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            contentRect: NSRect(x: 160, y: 160, width: 920, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "TailScreen — Tailscale VNC"
+        window.title = "TailScreen"
+        window.appearance = TSTheme.darkAppearance
+        window.backgroundColor = TSTheme.background
+        window.titlebarAppearsTransparent = true
+        window.minSize = NSSize(width: 760, height: 480)
         window.contentViewController = browserController
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.browserWindow = window
+        // Debug: TAILSCREEN_SNAPSHOT=/path.png renders the browser window to
+        // a PNG after peers load (screenshot verification without TCC).
+        if let path = ProcessInfo.processInfo.environment["TAILSCREEN_SNAPSHOT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak window] in
+                guard let view = window?.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: path))
+            }
+        }
     }
 
     private func openSession(profile: HostProfile) {
@@ -66,8 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Deliberately avoids binding Cmd+W, Cmd+Q, Cmd+H, Cmd+M, Cmd+C, Cmd+V, Cmd+X, Cmd+A
-    /// so VNC sessions receive all Command shortcuts without macOS menu interference.
+    /// Deliberately avoids binding Cmd+W, Cmd+Q, Cmd+H, Cmd+M so VNC sessions
+    /// receive those Command shortcuts. The Edit menu below is safe: the VNC
+    /// canvas consumes key equivalents in performKeyEquivalent while it is
+    /// first responder, so Cmd+C/V/X/A only reach the menu in text fields
+    /// (search, host settings, and the password prompt, where paste must work).
     private func setupMenuBar() {
         let mainMenu = NSMenu()
 
@@ -81,6 +99,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(quitItem)
         appMenuItem.submenu = appMenu
+
+        // Standard Edit menu so Cmd+C/V/X/A work in text fields and the
+        // password dialog. Canvas key-equivalent handling runs first during
+        // a VNC session, so remote shortcuts are unaffected.
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
 
         let windowMenuItem = NSMenuItem()
         mainMenu.addItem(windowMenuItem)

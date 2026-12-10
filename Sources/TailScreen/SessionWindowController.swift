@@ -50,7 +50,8 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         window.title = "\(profile.displayName) — TailScreen"
         window.minSize = NSSize(width: 720, height: 480)
         window.collectionBehavior = [.fullScreenPrimary]
-        window.backgroundColor = NSColor(white: 0.08, alpha: 1.0)
+        window.appearance = TSTheme.darkAppearance
+        window.backgroundColor = TSTheme.background
 
         super.init(window: window)
         window.delegate = self
@@ -139,7 +140,7 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.backgroundColor = NSColor(white: 0.08, alpha: 1.0)
+        scrollView.backgroundColor = TSTheme.background
         scrollView.drawsBackground = true
         scrollView.documentView = canvasView
 
@@ -277,6 +278,8 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
         stack.addArrangedSubview(passField)
         stack.addArrangedSubview(rememberCheck)
         alert.accessoryView = stack
+        alert.window.appearance = TSTheme.darkAppearance
+        alert.window.initialFirstResponder = passField
 
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else {
@@ -397,14 +400,23 @@ public final class SessionWindowController: NSWindowController, NSWindowDelegate
             // attempt so the user is prompted; a successful manual entry
             // overwrites the Keychain item in place.
             storedCredentialRejected = true
+            // Auto-retry instead of forcing manual Reconnect clicks: the
+            // retry prompts for credentials (stored one is now skipped).
+            // Cap attempts so a genuinely wrong password cannot loop the
+            // prompt forever; the banner stays up after the last attempt.
+            scheduleReconnect(maxAttempts: 3)
             return
         }
         // Transient failures (server restart, network drop): retry with
         // backoff instead of making the user hammer Reconnect.
-        guard !isClosed, reconnectAttempts < 5 else { return }
+        scheduleReconnect(maxAttempts: 5)
+    }
+
+    private func scheduleReconnect(maxAttempts: Int) {
+        guard !isClosed, reconnectAttempts < maxAttempts else { return }
         reconnectAttempts += 1
         let delay = min(16.0, pow(2.0, Double(reconnectAttempts)))
-        viewModel.statusText = "Reconnecting in \(Int(delay))s… (attempt \(reconnectAttempts)/5)"
+        viewModel.statusText = "Reconnecting in \(Int(delay))s… (attempt \(reconnectAttempts)/\(maxAttempts))"
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isClosed, !self.viewModel.isConnected else { return }
             self.rfbClient?.disconnect()
@@ -546,7 +558,7 @@ final class SessionToolbarView: NSView {
 
     private func toggleButton(_ button: NSButton, action: Selector) {
         button.setButtonType(.pushOnPushOff)
-        button.bezelStyle = .rounded
+        TSTheme.stylePillButton(button)
         button.controlSize = .small
         button.target = self
         button.action = action
@@ -554,17 +566,29 @@ final class SessionToolbarView: NSView {
 
     private func buildLayout() {
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = TSTheme.sidebar.cgColor
+        let hairline = ThemedBackgroundView()
+        hairline.fillColor = .clear
+        hairline.edge = .minY
+        hairline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hairline)
+        NSLayoutConstraint.activate([
+            hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hairline.bottomAnchor.constraint(equalTo: bottomAnchor),
+            hairline.heightAnchor.constraint(equalToConstant: 1)
+        ])
 
         dotView.wantsLayer = true
         dotView.layer?.cornerRadius = 4.5
         dotView.widthAnchor.constraint(equalToConstant: 9).isActive = true
         dotView.heightAnchor.constraint(equalToConstant: 9).isActive = true
 
-        nameLabel.font = .boldSystemFont(ofSize: 13)
+        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        nameLabel.textColor = TSTheme.primaryText
         nameLabel.lineBreakMode = .byTruncatingTail
         resolutionLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        resolutionLabel.textColor = .secondaryLabelColor
+        resolutionLabel.textColor = TSTheme.secondaryText
 
         keyModePopup.removeAllItems()
         keyModePopup.addItems(withTitles: KeyMode.allCases.map(\.shortTitle))
@@ -577,12 +601,13 @@ final class SessionToolbarView: NSView {
         clipboardToggle.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
         clipboardToggle.imagePosition = .imageLeading
 
+        TSTheme.stylePillButton(pushClipButton)
         pushClipButton.controlSize = .small
         pushClipButton.target = self
         pushClipButton.action = #selector(pushClipClicked)
 
         clipboardNoteLabel.font = .systemFont(ofSize: 10)
-        clipboardNoteLabel.textColor = .secondaryLabelColor
+        clipboardNoteLabel.textColor = TSTheme.secondaryText
 
         toggleButton(captureToggle, action: #selector(captureToggled))
         captureToggle.toolTip = "Intercept macOS Cmd+Tab, Cmd+Space, Cmd+Q, Cmd+H and send them to the remote machine (requires Accessibility permission)."
@@ -596,6 +621,7 @@ final class SessionToolbarView: NSView {
         fullScreenButton.toolTip = "Toggle Full Screen (Ctrl+Cmd+F)"
 
         let reconnectButton = NSButton(title: "Reconnect", target: self, action: #selector(reconnectClicked))
+        TSTheme.stylePillButton(reconnectButton)
         reconnectButton.controlSize = .small
 
         let spacer = NSView()
@@ -609,7 +635,7 @@ final class SessionToolbarView: NSView {
         bar.orientation = .horizontal
         bar.spacing = 10
         bar.alignment = .centerY
-        bar.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
+        bar.edgeInsets = NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14)
         bar.translatesAutoresizingMaskIntoConstraints = false
 
         // Error banner
@@ -652,7 +678,7 @@ final class SessionToolbarView: NSView {
     }
 
     func refresh() {
-        dotView.layer?.backgroundColor = (viewModel.isConnected ? NSColor.systemGreen : NSColor.systemOrange).cgColor
+        dotView.layer?.backgroundColor = (viewModel.isConnected ? TSTheme.green : NSColor.systemOrange).cgColor
         nameLabel.stringValue = viewModel.profile.displayName
         resolutionLabel.stringValue = viewModel.resolutionText
         resolutionLabel.isHidden = viewModel.resolutionText.isEmpty

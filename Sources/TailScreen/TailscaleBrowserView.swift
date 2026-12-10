@@ -150,21 +150,42 @@ public final class BrowserViewModel {
 }
 
 // MARK: - Browser view controller
+// Tailscale-app layout: dark sidebar with nav filters, device cards on the right.
 
 @MainActor
 public final class BrowserViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    private enum NavFilter: Int, CaseIterable {
+        case devices, online, vncReady
+        var title: String {
+            switch self {
+            case .devices: return "Devices"
+            case .online: return "Online"
+            case .vncReady: return "VNC Ready"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .devices: return "display.2"
+            case .online: return "circle.fill"
+            case .vncReady: return "bolt.horizontal.circle"
+            }
+        }
+    }
+
     private let viewModel: BrowserViewModel
     private let onConnect: (HostProfile) -> Void
 
     private let searchField = NSSearchField()
-    private let onlineCheck = NSButton(checkboxWithTitle: "Online", target: nil, action: nil)
-    private let vncCheck = NSButton(checkboxWithTitle: "VNC Ready", target: nil, action: nil)
     private let addButton = NSButton(title: "Add Host", target: nil, action: nil)
     private let refreshButton = NSButton(title: "Refresh", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
     private let errorBanner = NSView()
     private let errorLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
+    private let headerLabel = TSTheme.label("Devices", size: 20, weight: .semibold)
+    private let subtitleLabel = TSTheme.label("", size: 12, color: TSTheme.secondaryText)
+    private var navButtons: [NSButton] = []
+    private var navFilter: NavFilter = .devices
     private var settingsController: HostSettingsWindowController?
 
     public init(viewModel: BrowserViewModel, onConnect: @escaping (HostProfile) -> Void) {
@@ -176,47 +197,99 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     public override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 780, height: 520))
+        let root = ThemedBackgroundView(frame: NSRect(x: 0, y: 0, width: 920, height: 600))
+        root.fillColor = TSTheme.background
+        root.appearance = TSTheme.darkAppearance
 
-        searchField.placeholderString = "Filter Tailscale machines…"
-        searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // --- Sidebar ---
+        let sidebar = ThemedBackgroundView()
+        sidebar.fillColor = TSTheme.sidebar
+        sidebar.edge = .maxX
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
 
-        onlineCheck.target = self
-        onlineCheck.action = #selector(filtersChanged)
-        vncCheck.target = self
-        vncCheck.action = #selector(filtersChanged)
+        let appTitle = TSTheme.label("TailScreen", size: 15, weight: .semibold)
+        let appSubtitle = TSTheme.label("Tailscale VNC", size: 11, color: TSTheme.secondaryText)
+        let titleStack = NSStackView(views: [appTitle, appSubtitle])
+        titleStack.orientation = .vertical
+        titleStack.alignment = .leading
+        titleStack.spacing = 1
+
+        navButtons = NavFilter.allCases.map { filter in
+            let button = NSButton(title: "  " + filter.title, target: self, action: #selector(navClicked(_:)))
+            button.tag = filter.rawValue
+            button.image = NSImage(systemSymbolName: filter.symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.alignment = .left
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 13, weight: .medium)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 7
+            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            return button
+        }
 
         addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         addButton.imagePosition = .imageLeading
         addButton.target = self
         addButton.action = #selector(addHost)
+        TSTheme.stylePillButton(addButton)
 
         refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
         refreshButton.imagePosition = .imageLeading
         refreshButton.target = self
         refreshButton.action = #selector(refreshClicked)
+        TSTheme.stylePillButton(refreshButton)
 
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
 
-        let toolbar = NSStackView(views: [searchField, onlineCheck, vncCheck, addButton, spinner, refreshButton])
-        toolbar.orientation = .horizontal
-        toolbar.spacing = 10
-        toolbar.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        let sidebarSpacer = NSView()
+        sidebarSpacer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        var sidebarViews: [NSView] = [titleStack]
+        sidebarViews.append(contentsOf: navButtons)
+        sidebarViews.append(contentsOf: [sidebarSpacer, addButton, refreshButton])
+        let sidebarStack = NSStackView(views: sidebarViews)
+        sidebarStack.orientation = .vertical
+        sidebarStack.alignment = .leading
+        sidebarStack.spacing = 6
+        sidebarStack.edgeInsets = NSEdgeInsets(top: 44, left: 14, bottom: 16, right: 14)
+        sidebarStack.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(sidebarStack)
+        for button in navButtons + [addButton, refreshButton] {
+            button.widthAnchor.constraint(equalTo: sidebarStack.widthAnchor, constant: -28).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            sidebarStack.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            sidebarStack.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            sidebarStack.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            sidebarStack.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor)
+        ])
+
+        // --- Main pane ---
+        searchField.placeholderString = "Search"
+        searchField.delegate = self
+        searchField.bezelStyle = .roundedBezel
+        searchField.controlSize = .large
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerStack = NSStackView(views: [headerLabel, subtitleLabel, spinner])
+        headerStack.orientation = .horizontal
+        headerStack.alignment = .centerY
+        headerStack.spacing = 10
 
         // Error banner
         errorBanner.wantsLayer = true
-        errorBanner.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.14).cgColor
+        errorBanner.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.16).cgColor
+        errorBanner.layer?.cornerRadius = 8
         errorBanner.translatesAutoresizingMaskIntoConstraints = false
         errorLabel.font = .systemFont(ofSize: 12)
+        errorLabel.textColor = TSTheme.primaryText
         errorLabel.lineBreakMode = .byWordWrapping
         errorLabel.maximumNumberOfLines = 2
         let retryButton = NSButton(title: "Retry", target: self, action: #selector(refreshClicked))
         retryButton.controlSize = .small
+        TSTheme.stylePillButton(retryButton)
         let errorStack = NSStackView(views: [errorLabel, retryButton])
         errorStack.orientation = .horizontal
         errorStack.spacing = 10
@@ -235,39 +308,65 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
         tableView.headerView = nil
-        tableView.rowHeight = 52
+        tableView.rowHeight = 62
         tableView.dataSource = self
         tableView.delegate = self
         tableView.doubleAction = #selector(rowDoubleClicked)
         tableView.target = self
-        tableView.usesAlternatingRowBackgroundColors = true
-        tableView.style = .inset
+        tableView.style = .plain
+        tableView.backgroundColor = .clear
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
 
         let scroll = NSScrollView()
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
-        root.addSubview(toolbar)
-        root.addSubview(errorBanner)
-        root.addSubview(scroll)
+        let mainPane = NSView()
+        mainPane.translatesAutoresizingMaskIntoConstraints = false
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        mainPane.addSubview(headerStack)
+        mainPane.addSubview(searchField)
+        mainPane.addSubview(errorBanner)
+        mainPane.addSubview(scroll)
         NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: root.topAnchor),
-            toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            headerStack.topAnchor.constraint(equalTo: mainPane.topAnchor, constant: 40),
+            headerStack.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor, constant: 20),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: mainPane.trailingAnchor, constant: -20),
 
-            errorBanner.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
-            errorBanner.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            errorBanner.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            searchField.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 12),
+            searchField.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor, constant: 20),
+            searchField.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor, constant: -20),
 
-            scroll.topAnchor.constraint(equalTo: errorBanner.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            errorBanner.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 10),
+            errorBanner.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor, constant: 20),
+            errorBanner.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor, constant: -20),
+
+            scroll.topAnchor.constraint(equalTo: errorBanner.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor, constant: 10),
+            scroll.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: mainPane.bottomAnchor, constant: -10)
+        ])
+
+        root.addSubview(sidebar)
+        root.addSubview(mainPane)
+        NSLayoutConstraint.activate([
+            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 208),
+
+            mainPane.topAnchor.constraint(equalTo: root.topAnchor),
+            mainPane.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            mainPane.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            mainPane.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
 
         view = root
+        updateNavSelection()
     }
 
     public override func viewDidLoad() {
@@ -287,6 +386,11 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         } else {
             spinner.stopAnimation(nil)
         }
+        let online = viewModel.rows.filter(\.online).count
+        let vnc = viewModel.rows.filter { $0.vncReachable == true }.count
+        subtitleLabel.stringValue = viewModel.rows.isEmpty
+            ? ""
+            : "\(online) online · \(vnc) VNC ready"
         if let err = viewModel.errorMessage {
             errorLabel.stringValue = err
             errorBanner.isHidden = false
@@ -295,11 +399,23 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         }
     }
 
+    private func updateNavSelection() {
+        for button in navButtons {
+            let selected = button.tag == navFilter.rawValue
+            button.layer?.backgroundColor = selected ? TSTheme.accent.cgColor : NSColor.clear.cgColor
+            button.contentTintColor = selected ? .white : TSTheme.secondaryText
+        }
+        headerLabel.stringValue = navFilter.title
+    }
+
     // MARK: Actions
 
-    @objc private func filtersChanged() {
-        viewModel.onlineOnly = onlineCheck.state == .on
-        viewModel.vncOnly = vncCheck.state == .on
+    @objc private func navClicked(_ sender: NSButton) {
+        guard let filter = NavFilter(rawValue: sender.tag) else { return }
+        navFilter = filter
+        viewModel.onlineOnly = filter == .online
+        viewModel.vncOnly = filter == .vncReady
+        updateNavSelection()
     }
 
     @objc private func refreshClicked() {
@@ -364,6 +480,10 @@ public final class BrowserViewController: NSViewController, NSTableViewDataSourc
         viewModel.filteredRows.count
     }
 
+    public func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        CardRowView()
+    }
+
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let rows = viewModel.filteredRows
         guard row < rows.count else { return nil }
@@ -406,23 +526,26 @@ final class DeviceCellView: NSTableCellView {
         dotView.layer?.cornerRadius = 4.5
         dotView.translatesAutoresizingMaskIntoConstraints = false
 
-        nameLabel.font = .boldSystemFont(ofSize: 13)
+        nameLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         nameLabel.lineBreakMode = .byTruncatingTail
         detailLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.textColor = TSTheme.secondaryText
         detailLabel.lineBreakMode = .byTruncatingTail
         keyModeLabel.font = .systemFont(ofSize: 11)
-        keyModeLabel.textColor = .secondaryLabelColor
+        keyModeLabel.textColor = TSTheme.secondaryText
         keyModeLabel.alignment = .right
-        keyModeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        keyModeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        connectButton.widthAnchor.constraint(equalToConstant: 86).isActive = true
+        connectButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         settingsButton.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Host settings")
         settingsButton.isBordered = false
+        settingsButton.contentTintColor = TSTheme.secondaryText
         settingsButton.toolTip = "Configure host port, key mode, and saved credentials"
         settingsButton.target = self
         settingsButton.action = #selector(settingsClicked)
 
-        connectButton.bezelStyle = .rounded
+        TSTheme.stylePillButton(connectButton)
         connectButton.keyEquivalent = ""
         connectButton.target = self
         connectButton.action = #selector(connectClicked)
@@ -445,7 +568,7 @@ final class DeviceCellView: NSTableCellView {
         }
 
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 30),
             iconView.heightAnchor.constraint(equalToConstant: 30),
@@ -466,7 +589,7 @@ final class DeviceCellView: NSTableCellView {
             settingsButton.widthAnchor.constraint(equalToConstant: 28),
 
             connectButton.leadingAnchor.constraint(equalTo: settingsButton.trailingAnchor, constant: 8),
-            connectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            connectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
             connectButton.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
@@ -480,8 +603,8 @@ final class DeviceCellView: NSTableCellView {
 
         iconView.image = NSImage(systemSymbolName: Self.iconName(for: row.os), accessibilityDescription: nil)
         iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
-        iconView.contentTintColor = row.online ? .labelColor : .tertiaryLabelColor
-        dotView.layer?.backgroundColor = (row.online ? NSColor.systemGreen : NSColor.systemGray.withAlphaComponent(0.5)).cgColor
+        iconView.contentTintColor = row.online ? TSTheme.primaryText : TSTheme.tertiaryText
+        dotView.layer?.backgroundColor = (row.online ? TSTheme.green : NSColor.systemGray.withAlphaComponent(0.5)).cgColor
 
         var name = row.profile.displayName
         if !row.os.isEmpty && row.os != "custom" {
@@ -491,7 +614,7 @@ final class DeviceCellView: NSTableCellView {
             name += "  ·  VNC :\(row.profile.port)"
         }
         nameLabel.stringValue = name
-        nameLabel.textColor = row.online ? .labelColor : .secondaryLabelColor
+        nameLabel.textColor = row.online ? TSTheme.primaryText : TSTheme.secondaryText
 
         var detail = "\(row.profile.address):\(row.profile.port)"
         if !row.dnsName.isEmpty && row.dnsName != row.profile.address {
@@ -501,6 +624,17 @@ final class DeviceCellView: NSTableCellView {
 
         keyModeLabel.stringValue = row.profile.keyMode.shortTitle
         connectButton.isEnabled = row.online
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            let emphasized = backgroundStyle == .emphasized
+            nameLabel.textColor = emphasized ? .white : TSTheme.primaryText
+            detailLabel.textColor = emphasized ? NSColor(calibratedWhite: 1, alpha: 0.75) : TSTheme.secondaryText
+            keyModeLabel.textColor = emphasized ? NSColor(calibratedWhite: 1, alpha: 0.75) : TSTheme.secondaryText
+            iconView.contentTintColor = emphasized ? .white : TSTheme.primaryText
+            settingsButton.contentTintColor = emphasized ? .white : TSTheme.secondaryText
+        }
     }
 
     @objc private func settingsClicked() {
@@ -562,6 +696,8 @@ final class HostSettingsWindowController: NSWindowController {
             defer: false
         )
         window.title = isNewCustom ? "Add Custom VNC Host" : "Host Settings — \(profile.displayName)"
+        window.appearance = TSTheme.darkAppearance
+        window.backgroundColor = TSTheme.panel
         super.init(window: window)
         buildLayout()
         populate()
@@ -588,7 +724,8 @@ final class HostSettingsWindowController: NSWindowController {
         window.contentView = root
 
         let title = NSTextField(labelWithString: isNewCustom ? "Add Custom VNC Host" : "Host Settings — \(profile.displayName)")
-        title.font = .boldSystemFont(ofSize: 16)
+        title.font = .systemFont(ofSize: 16, weight: .semibold)
+        title.textColor = TSTheme.primaryText
 
         var rows: [NSView] = [title]
         if isNewCustom || profile.isCustom {
@@ -609,7 +746,7 @@ final class HostSettingsWindowController: NSWindowController {
         rows.append(labeledRow("Command Key Mode", keyModePopup))
 
         keyModeHelp.font = .systemFont(ofSize: 11)
-        keyModeHelp.textColor = .secondaryLabelColor
+        keyModeHelp.textColor = TSTheme.secondaryText
         keyModeHelp.lineBreakMode = .byWordWrapping
         keyModeHelp.maximumNumberOfLines = 3
         rows.append(keyModeHelp)
