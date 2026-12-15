@@ -37,7 +37,7 @@ public enum TailscaleError: LocalizedError {
         case .executionFailed(let msg):
             return "Tailscale status failed: \(msg)"
         case .invalidJSON:
-            return "Could not parse output from `tailscale status --json`."
+            return "Could not parse output from `tailscale status --json`. If it prints valid JSON in Terminal, install the Tailscale CLI wrapper at /usr/local/bin/tailscale (see README)."
         }
     }
 }
@@ -58,11 +58,35 @@ public enum TailscaleService {
             throw TailscaleError.cliNotFound
         }
 
-        let data: Data = try await withCheckedThrowingContinuation { continuation in
+        do {
+            let data = try await runStatusJSON(binary: binary, viaShell: false)
+            return try parseStatusJSON(data)
+        } catch {
+            // Directly executing the Tailscale app bundle binary can fail to
+            // return parseable JSON when launched from a GUI app (seen Dec 14,
+            // 2026 on a MacBook Air: Tailscale 1.104.2, macOS 27, same command
+            // prints valid JSON in Terminal, and works when run through the
+            // /usr/local/bin/tailscale shell wrapper). Retry through /bin/sh,
+            // which is exactly what that wrapper does.
+            let data = try await runStatusJSON(binary: binary, viaShell: true)
+            return try parseStatusJSON(data)
+        }
+    }
+
+    /// Runs `<binary> status --json` and returns its stdout. When `viaShell`
+    /// is true the command goes through `/bin/sh -c`, matching the
+    /// /usr/local/bin/tailscale wrapper script.
+    private static func runStatusJSON(binary: String, viaShell: Bool) async throws -> Data {
+        return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: binary)
-                proc.arguments = ["status", "--json"]
+                if viaShell {
+                    proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+                    proc.arguments = ["-c", "\"\(binary)\" status --json"]
+                } else {
+                    proc.executableURL = URL(fileURLWithPath: binary)
+                    proc.arguments = ["status", "--json"]
+                }
                 let stdout = Pipe()
                 let stderr = Pipe()
                 proc.standardOutput = stdout
@@ -83,8 +107,6 @@ public enum TailscaleService {
                 }
             }
         }
-
-        return try parseStatusJSON(data)
     }
 
     public static func parseStatusJSON(_ data: Data) throws -> [TailscalePeer] {

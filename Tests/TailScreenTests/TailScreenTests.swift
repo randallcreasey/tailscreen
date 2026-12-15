@@ -206,6 +206,20 @@ final class TailScreenTests: XCTestCase {
         XCTAssertTrue(peers[0].online)
     }
 
+    func testtailscaleJSONWithoutPeerThrows() {
+        // Status output with no "Peer" key (e.g. the app-bundle binary
+        // returning an unusable document) must surface as an error, not an
+        // empty peer list.
+        let json = """
+        {
+          "Version": "1.104.2",
+          "BackendState": "Running",
+          "Self": { "HostName": "air" }
+        }
+        """.data(using: .utf8)!
+        XCTAssertThrowsError(try TailscaleService.parseStatusJSON(json))
+    }
+
     func testAESEAXRoundTripAndTamper() {
         let key = Data((0..<32).map { UInt8($0) })
         let nonce = Data(repeating: 0, count: 16)

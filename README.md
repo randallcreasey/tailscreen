@@ -56,6 +56,20 @@ password=your-password
 
 Then start it with `wayvnc` (or a systemd user service). Binding to the Tailscale IP keeps the VNC port off your LAN and the public internet entirely.
 
+## Troubleshooting
+
+### "Could not parse output from `tailscale status --json`"
+
+The peer browser runs the Tailscale CLI and parses its JSON. If Terminal prints valid JSON for `tailscale status --json` but TailScreen still shows this error, the app-bundle binary is not returning usable output when launched from a GUI app on that machine. Install the CLI wrapper the same way Tailscale does on machines where it works:
+
+```sh
+sudo mkdir -p /usr/local/bin
+printf '#!/bin/sh\n/Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"\n' | sudo tee /usr/local/bin/tailscale > /dev/null
+sudo chmod +x /usr/local/bin/tailscale
+```
+
+Then quit and reopen TailScreen. (TailScreen also retries the command through `/bin/sh` automatically, so newer builds should recover on their own; the wrapper is the belt-and-braces fix.)
+
 ## Security notes
 
 - **Tailnet-only by design.** TailScreen assumes the network path is your tailnet. Don't expose a VNC port to the public internet; bind wayvnc to the Tailscale address as above.
